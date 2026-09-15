@@ -222,18 +222,25 @@ static void cmd_pwd(void) {
     printf("%s\n", path);
 }
 
-// used/total 비율을 채워진 막대(■)와 빈 막대(□)로 그려줌
+// 사용률에 따라 막대 색상을 초록(여유)->노랑(주의)->빨강(경고)으로 바꿔줌
+static const char* bar_color(int percent) {
+    if (percent < 50) return "\x1b[1;32m";
+    if (percent < 80) return "\x1b[1;33m";
+    return "\x1b[1;31m";
+}
+
+// used/total 비율을 색상 막대(■)와 빈 막대(□)로 그려줌
 static void print_bar(long used, long total) {
     const int width = 20;
     int filled = (total > 0) ? (int)(used * width / total) : 0;
     int percent = (total > 0) ? (int)(used * 100 / total) : 0;
 
-    printf("[");
+    printf("      %s[", bar_color(percent));
     for (int i = 0; i < width; i++) printf(i < filled ? "■" : "□");
-    printf("] %3d%%\n", percent);
+    printf("]%s %3d%%\n", COLOR_RESET, percent);
 }
 
-// df : 블록/엔트리 사용량을 막대 그래프와 퍼센트로 보여줌
+// df : 블록/엔트리 사용량을 박스형 TUI로 보여줌
 static void cmd_df(void) {
     int used_blocks = 0;
     for (int i = 0; i < TOTAL_BLOCKS; i++)
@@ -243,14 +250,20 @@ static void cmd_df(void) {
     for (int i = 0; i < MAX_ENTRIES; i++)
         if (entries[i].is_used) used_entries++;
 
-    printf("블록  : %d / %d  ", used_blocks, TOTAL_BLOCKS);
+    long used_bytes = (long)used_blocks * BLOCK_SIZE;
+    long total_bytes = (long)TOTAL_BLOCKS * BLOCK_SIZE;
+
+    printf("\n╔══════════════════════════════════════╗\n");
+    printf("║            디스크 사용량             ║\n");
+    printf("╠══════════════════════════════════════╣\n");
+    printf("║  블록   : %3d / %-3d                  ║\n", used_blocks, TOTAL_BLOCKS);
     print_bar(used_blocks, TOTAL_BLOCKS);
-
-    printf("엔트리: %d / %d  ", used_entries, MAX_ENTRIES);
+    printf("║                                      ║\n");
+    printf("║  엔트리 : %3d / %-3d                  ║\n", used_entries, MAX_ENTRIES);
     print_bar(used_entries, MAX_ENTRIES);
-
-    printf("용량  : %ld / %ld bytes\n",
-        (long)used_blocks * BLOCK_SIZE, (long)TOTAL_BLOCKS * BLOCK_SIZE);
+    printf("║                                      ║\n");
+    printf("║  용량   : %6ld / %6ld bytes      ║\n", used_bytes, total_bytes);
+    printf("╚══════════════════════════════════════╝\n\n");
 }
 
 // help : 사용 가능한 전체 명령어 안내
