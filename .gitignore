@@ -1,0 +1,13 @@
+.vs/
+x64/
+FileSystem/x64/
+*.obj
+*.pdb
+*.ilk
+*.log
+*.tlog
+*.recipe
+FileSystem.vcxproj.user
+
+# 실행 시 생성/재생성되는 가상 디스크 이미지
+disk.img
