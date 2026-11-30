@@ -39,7 +39,7 @@ C언어 수업에서 배운 파일 입출력을 응용하기 위해, 큰 바이�
 
 | 영역 | 항목 |
 |---|---|
-| 파일시스템 | 여유 버퍼, 조각 모음, 저널링·트랜잭션, `cat`의 바이너리 차단 |
+| 파일시스템 | 여유 버퍼, 조각 모음, 저널링·트랜잭션 (`cat`은 바이너리를 헥스 덤프로 표시) |
 | 게임 | 캐릭터 해금, 코인, 상점, 이어하기, 좌우 이동, 점프, 추격자·시간 제한·자동 스크롤, 물·하늘 지형, 게임 안 한글 표시 |
 | 저장 | 프로필 통계, 바이너리 세이브·CRC, 시드별·일별 랭킹, 실행 중 설정 재로딩 |
 | 기타 | 사운드(후순위), GUI 타이틀·랭킹·설정 화면(콘솔 메뉴와 셸이 대신함) |
@@ -143,13 +143,14 @@ typedef struct {
 
 | 함수 | 역할 |
 |---|---|
-| `void init_disk(void)` | 엔트리 비우기, `block_map` 전체 `FAT_FREE`, 데이터 0으로 초기화 |
-| `int load_disk(void)` | `disk.img`를 `rb`로 읽기. 없으면 -1 |
-| `void save_disk(void)` | `disk.img`를 `wb`로 쓰기 |
+| `int init_disk(void)` | 엔트리 비우기, `block_map` 전체 `FAT_FREE`, 데이터 0으로 초기화. 실패 시 -1 |
+| `int load_disk(void)` | `disk.img`를 `rb+`로 열어 메타데이터 읽기, 핸들은 계속 열어 둠. 없거나 크기가 다르면 -1 |
+| `int save_disk(void)` | 열린 핸들로 메타데이터(entries + block_map)를 앞부분에 덮어쓰고 flush. 실패 시 -1 |
+| `void close_disk(void)` | 핸들 flush 후 닫기 (종료 시, `atexit`에도 등록) |
 | `int alloc_blocks(int n)` | 빈 블록 n개를 찾아 체인으로 연결하고 첫 블록 번호 반환. 부족하면 -1(할당 안 함) |
 | `void free_blocks(int start)` | 체인을 따라가며 모두 `FAT_FREE`로 반납 |
-| `void read_block(int b, char *buf)` | 블록 하나(512B) 읽기 |
-| `void write_block(int b, const char *buf)` | 블록 하나(512B) 쓰기 |
+| `int read_block(int b, char *buf)` | 열린 핸들을 `fseek`해서 블록 하나(512B) 읽기. 실패 시 -1 |
+| `int write_block(int b, const char *buf)` | 열린 핸들을 `fseek`해서 블록 하나(512B) 쓰기. 실패 시 -1 |
 
 ### 4.5 fs_file.c (파일·폴더 API)
 

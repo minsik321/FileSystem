@@ -179,8 +179,8 @@ int   block_map[TOTAL_BLOCKS];
 | 함수 | 하는 일 |
 |---|---|
 | `load_disk()` | disk.img를 열어 크기가 정확히 2,119,136 B인지 확인 → `entries[]`, `block_map[]`을 메모리로 읽음. 파일이 없거나 크기가 다르면(상수를 바꾼 경우 등) `-1` |
-| `init_disk()` | 새 디스크 생성: 엔트리 전부 비우고 0번에 루트 폴더 `/` 생성, `block_map` 전부 `FAT_FREE`, 데이터 영역 4096블록을 0으로 채워 `"wb"`로 기록 |
-| `save_disk()` | 메모리의 `entries[]` + `block_map[]`을 파일 앞부분(21,984 B)에 덮어씀 (`"rb+"`라서 데이터 영역은 그대로) |
+| `init_disk()` | 새 디스크 생성: 엔트리 전부 비우고 0번에 루트 폴더 `/` 생성, `block_map` 전부 `FAT_FREE`, 데이터 영역 4096블록을 0으로 채워 `"wb+"`로 기록 (핸들은 열어 둠) |
+| `save_disk()` | 메모리의 `entries[]` + `block_map[]`을 파일 앞부분(21,984 B)에 덮어씀 (열린 `"rb+"` 핸들을 그대로 쓰므로 데이터 영역은 그대로, 끝에 `fflush`) |
 | `find_free_block()` | `FAT_FREE`인 첫 블록 번호 |
 | `alloc_blocks(count)` | 앞에서부터 빈 블록 `count`개를 골라 `picked[0] → picked[1] → … → FAT_END`로 체인을 엮고 시작 블록 반환. **모자라면 아무것도 바꾸지 않고 `-1`** (부분 할당 없음) |
 | `free_blocks(start)` | 체인을 따라가며 전부 `FAT_FREE`로 반납. 이미 반납된 블록을 만나면 중단(무한 루프 방지) |
@@ -680,6 +680,6 @@ game 42                      →  lane_rand(42, row, k)가 같으므로 완전�
 - **disk.img 위치는 "실행할 때의 작업 폴더" 기준**입니다 (`DISK_FILE "disk.img"`가 상대 경로). 현재는 `x64/Debug/disk.img`에 있고, `import`의 `assets/...` 경로도 같은 작업 폴더 기준으로 해석됩니다. VS 디버깅 설정의 작업 디렉터리가 바뀌면 새 디스크가 만들어질 수 있습니다.
 - **`fs.h` 상수를 바꾸면 기존 disk.img는 크기가 맞지 않아 자동으로 새로 만들어집니다** (`load_disk`의 크기 검사). 그동안 넣은 리소스·랭킹은 사라지니 다시 import 해야 합니다.
 - `Entry`가 56바이트인 것은 **Windows MSVC에서 `long`이 4바이트**이기 때문입니다. `install_models.py`도 이 전제를 따릅니다. 리눅스(gcc, `long` 8바이트)에서 빌드하면 레이아웃이 달라져 서로 디스크를 공유할 수 없습니다.
-- `read_block`/`write_block`은 호출마다 disk.img를 열고 닫고, 변경 함수는 매번 `save_disk()`로 메타데이터 21,984 B를 다시 씁니다. 저널링·버퍼 캐시를 두지 않은 단순 설계(의도된 범위)라서, 큰 파일 import 시 블록 수만큼 파일 열기가 일어납니다.
+- disk.img는 `load_disk`/`init_disk`가 한 번 열고 종료까지 같은 핸들을 씁니다. `read_block`/`write_block`은 그 핸들을 `fseek`할 뿐 매번 열지 않습니다. 변경 함수는 데이터 블록을 먼저 쓰고 마지막에 `save_disk()`로 메타데이터 21,984 B를 다시 씁니다 (저널링·버퍼 캐시는 없는 단순 설계).
 - 셸 명령 중 `cat`, `stat`, `mv`, `view`는 **경로**(`/game/img/dirt.png`)를 받지만, `rm`, `rmdir`, `write`, `append`, `touch`, `mkdir`은 **현재 폴더 안의 이름**만 받습니다. 발표 시연 때 `cd`로 먼저 이동하세요.
 - 동물 설정 파일을 지우면 그 동물이 게임에서 빠지고, 다시 `write`로 만들면 돌아옵니다. "파일시스템 조작이 게임에 바로 반영된다"를 보여주기 좋은 시연 포인트입니다.
