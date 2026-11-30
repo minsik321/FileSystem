@@ -1,6 +1,6 @@
 /*
  * ranking.c — /game/save/ranking.txt (rank=이름,점수,시드, 점수 내림차순, 최대 10줄)
- * fs_file.c API만 호출한다 (저장 후 save_disk()만 예외).
+ * fs_file.c API만 호출한다 (메타데이터 기록은 각 API가 save_disk로 처리).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,7 +77,7 @@ int ranking_insert(RankEntry *r, int *n, const char *name, int score, unsigned i
     return pos;
 }
 
-/* 목록을 텍스트로 만들어 덮어쓰기 (없으면 생성) → save_disk */
+/* 목록을 텍스트로 만들어 덮어쓰기 (없으면 생성). modify_file/create_file이 메타데이터까지 기록 */
 int ranking_save(const RankEntry *r, int n) {
     char text[RANK_MAX * 64 + 1];
     int len = 0;
@@ -92,6 +92,5 @@ int ranking_save(const RankEntry *r, int n) {
         int folder = ensure_folder_path(RANK_FOLDER);
         result = (folder != -1 && create_file("ranking.txt", folder, text, len) != -1) ? 0 : -1;
     }
-    save_disk();
     return result;
 }

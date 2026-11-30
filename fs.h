@@ -29,14 +29,16 @@ extern int block_map[TOTAL_BLOCKS]; // i번 블록의 다음 블록. FAT_END=마
 extern int current_dir;
 
 // ---- fs_core.c : 블록 단위 저수준 계층 ----
-void init_disk(void);
-int  load_disk(void);
-void save_disk(void);
+// disk.img 핸들은 load_disk/init_disk가 열고 프로그램 끝(close_disk 또는 atexit)까지 유지
+int  init_disk(void);          // 새 디스크 생성, 실패 시 -1
+int  load_disk(void);          // 기존 디스크 열기, 없거나 규격이 다르면 -1
+int  save_disk(void);          // 메타데이터(entries, block_map) 기록, 실패 시 -1
+void close_disk(void);
 int  find_free_block(void);
 int  alloc_blocks(int count);
 void free_blocks(int start_block);
-void read_block(int index, char *buffer);
-void write_block(int index, const char *buffer);
+int  read_block(int index, char *buffer);         // 실패 시 -1
+int  write_block(int index, const char *buffer);  // 실패 시 -1
 
 // ---- fs_file.c : 파일/폴더 API 계층 ----
 int  find_free_entry(void);

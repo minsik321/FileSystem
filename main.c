@@ -129,7 +129,45 @@ static void cmd_append(const char *name, const char *content) {
     }
 }
 
-// cat <경로> : 파일 내용 출력
+// 텍스트로 출력해도 되는 내용인지 검사: NUL/제어문자(탭·개행 제외)가 없고 올바른 UTF-8이어야 함
+static int is_text(const unsigned char *p, long n) {
+    for (long i = 0; i < n; ) {
+        unsigned char c = p[i];
+        if (c < 0x80) {
+            if ((c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7f) return 0;
+            i++;
+            continue;
+        }
+        int extra = (c >= 0xC2 && c <= 0xDF) ? 1 : (c >= 0xE0 && c <= 0xEF) ? 2 : (c >= 0xF0 && c <= 0xF4) ? 3 : -1;
+        if (extra < 0) return 0;
+        for (int k = 1; k <= extra; k++)
+            if (i + k >= n || (p[i + k] & 0xC0) != 0x80) return 0;
+        i += extra + 1;
+    }
+    return 1;
+}
+
+// 바이너리 내용을 16바이트씩 "오프셋  hex  |ASCII|" 형식으로 출력 (최대 limit바이트)
+static void hexdump(const unsigned char *p, long n, long limit) {
+    long shown = n < limit ? n : limit;
+    for (long off = 0; off < shown; off += 16) {
+        printf("%08lx  ", off);
+        for (int k = 0; k < 16; k++) {
+            if (off + k < shown) printf("%02x ", p[off + k]);
+            else printf("   ");
+            if (k == 7) printf(" ");
+        }
+        printf(" |");
+        for (int k = 0; k < 16 && off + k < shown; k++) {
+            unsigned char c = p[off + k];
+            putchar((c >= 0x20 && c < 0x7f) ? c : '.');
+        }
+        printf("|\n");
+    }
+    if (n > shown) printf("... (%ld바이트 중 앞 %ld바이트만 표시)\n", n, shown);
+}
+
+// cat <경로> : 파일 내용 출력. 텍스트가 아니면(PNG, VOX 등) 헥스 덤프로 보여줌
 static void cmd_cat(const char *name) {
     if (!name) { printf("사용법: cat <경로>\n"); return; }
     int id = find_path(name);
@@ -137,10 +175,17 @@ static void cmd_cat(const char *name) {
         printf("파일을 찾을 수 없음: %s\n", name);
         return;
     }
-    char *buf = malloc(entries[id].file_size + 1);
-    if (!buf) return;
-    read_file(id, buf);
-    printf("%s\n", buf);
+    long size = entries[id].file_size;
+    char *buf = malloc(size + 1);
+    if (!buf) { printf("메모리 부족\n"); return; }
+    if (read_file(id, buf) < 0) { printf("파일 읽기 실패: %s\n", name); free(buf); return; }
+    if (is_text((const unsigned char *)buf, size)) {
+        fwrite(buf, 1, size, stdout); // %s는 중간의 NUL에서 끊기므로 크기만큼 그대로 출력
+        printf("\n");
+    } else {
+        printf("[바이너리 파일: %ld bytes, 앞부분을 헥스로 표시]\n", size);
+        hexdump((const unsigned char *)buf, size, 256);
+    }
     free(buf);
 }
 
@@ -490,7 +535,10 @@ int main(void) {
 
     if (load_disk() < 0) {
         printf("disk.img가 없거나 규격이 달라 새로 만듭니다 (%d블록 × %dB)\n", TOTAL_BLOCKS, BLOCK_SIZE);
-        init_disk();
+        if (init_disk() < 0) {
+            printf("disk.img를 만들 수 없습니다 (쓰기 권한/디스크 공간 확인)\n");
+            return 1;
+        }
     }
     load_game_config();
 
@@ -515,7 +563,9 @@ int main(void) {
             printf("1, 2, 0 중에서 선택하세요\n");
         }
     }
-    save_disk();
+    // 변경 API마다 이미 메타데이터를 기록했으므로 여기서는 마지막으로 한 번 더 쓰고 핸들을 닫음
+    if (save_disk() < 0) printf("경고: 디스크 메타데이터 저장 실패\n");
+    close_disk();
     printf("디스크를 저장하고 종료합니다.\n");
     return 0;
 }

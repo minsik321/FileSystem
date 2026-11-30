@@ -83,7 +83,7 @@ int create_folder(const char *name, int parent_id) {
     entries[id].num_blocks = 0;
     entries[id].file_size = 0;
 
-    save_disk();
+    if (save_disk() < 0) { entries[id].is_used = 0; return -1; } // 기록 실패 시 메모리도 되돌림
     return id;
 }
 
@@ -108,7 +108,7 @@ int create_file(const char *name, int parent_id, const char *data, long size) {
             long remain = size - offset;
             long chunk = remain < BLOCK_SIZE ? remain : BLOCK_SIZE;
             memcpy(buf, data + offset, chunk);
-            write_block(cur, buf);
+            if (write_block(cur, buf) < 0) { free_blocks(start); return -1; }
             offset += chunk;
             cur = block_map[cur];
         }
@@ -123,7 +123,11 @@ int create_file(const char *name, int parent_id, const char *data, long size) {
     entries[id].num_blocks = num_blocks;
     entries[id].file_size = size;
 
-    save_disk();
+    if (save_disk() < 0) { // 기록 실패 시 메모리도 되돌림
+        entries[id].is_used = 0;
+        if (start != -1) free_blocks(start);
+        return -1;
+    }
     return id;
 }
 
@@ -137,7 +141,7 @@ long read_file(int entry_id, char *buffer) {
     long offset = 0;
     int cur = entries[entry_id].start_block;
     while (cur >= 0 && offset < size) {
-        read_block(cur, buf);
+        if (read_block(cur, buf) < 0) return -1;
         long remain = size - offset;
         long chunk = remain < BLOCK_SIZE ? remain : BLOCK_SIZE;
         memcpy(buffer + offset, buf, chunk);
@@ -186,20 +190,22 @@ int modify_file(int entry_id, const char *new_data, long new_size) {
     char buf[BLOCK_SIZE];
     long offset = 0;
     int cur = start;
+    int write_failed = 0;
     for (int i = 0; i < new_num_blocks; i++) {
         memset(buf, 0, BLOCK_SIZE);
         long remain = new_size - offset;
         long chunk = remain < BLOCK_SIZE ? remain : BLOCK_SIZE;
         memcpy(buf, new_data + offset, chunk);
-        write_block(cur, buf);
+        if (write_block(cur, buf) < 0) write_failed = 1;
         offset += chunk;
         cur = block_map[cur];
     }
 
+    // 블록 체인은 이미 바뀌었으므로 쓰기 실패여도 엔트리를 새 체인에 맞춰 기록 (메타데이터 일관성 유지)
     e->start_block = start;
     e->num_blocks = new_num_blocks;
     e->file_size = new_size;
-    save_disk();
+    if (save_disk() < 0 || write_failed) return -1;
     return 0;
 }
 
@@ -235,8 +241,7 @@ int delete_entry(int entry_id) {
     }
 
     entries[entry_id].is_used = 0;
-    save_disk();
-    return 0;
+    return save_disk();
 }
 
 // entry_id를 new_parent_id 폴더 아래로 옮기면서 이름을 new_name으로 바꿈
@@ -268,8 +273,7 @@ int move_rename_entry(int entry_id, int new_parent_id, const char *new_name) {
 
     entries[entry_id].parent_id = new_parent_id;
     strcpy(entries[entry_id].name, name_buf);
-    save_disk();
-    return 0;
+    return save_disk();
 }
 
 // entry_id를 new_parent_id 폴더 아래로 이동 (이름 유지)
