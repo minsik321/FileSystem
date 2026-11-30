@@ -2,13 +2,15 @@
 #include <string.h>
 #include <stdlib.h>
 #include <windows.h>
+#include <time.h>
 #include "fs.h"
+#include "game.h"
 
 #define COLOR_DIR   "\x1b[1;34m" // 폴더는 굵은 파란색 (bash ls와 동일한 관례)
 #define COLOR_FILE  "\x1b[0m"    // 파일은 기본 색상
 #define COLOR_RESET "\x1b[0m"
 
-static int current_dir = 0; // 현재 위치한 폴더 엔트리 id (0 = 루트)
+// current_dir(현재 폴더 id)는 fs_file.c에 있음 (find_path가 상대 경로 기준으로 사용)
 
 // current_dir까지의 경로 문자열을 out에 만들어줌 (예: /save)
 static void get_path(int dir_id, char *out) {
@@ -16,7 +18,7 @@ static void get_path(int dir_id, char *out) {
         strcpy(out, "/");
         return;
     }
-    char names[MAX_ENTRIES][32];
+    char names[MAX_ENTRIES][NAME_LEN];
     int count = 0;
     int cur = dir_id;
     while (cur != 0) {
@@ -33,7 +35,7 @@ static void get_path(int dir_id, char *out) {
 // ls [-l] : 현재 폴더의 자식 목록 출력 (폴더/파일을 색과 표시로 구분)
 static void cmd_ls(int long_format) {
     int ids[MAX_ENTRIES];
-    int n = list_children(current_dir, ids);
+    int n = list_children(current_dir, ids, MAX_ENTRIES);
     for (int i = 0; i < n; i++) {
         Entry *e = &entries[ids[i]];
         const char *color = e->is_folder ? COLOR_DIR : COLOR_FILE;
@@ -127,10 +129,10 @@ static void cmd_append(const char *name, const char *content) {
     }
 }
 
-// cat <name> : 파일 내용 출력
+// cat <경로> : 파일 내용 출력
 static void cmd_cat(const char *name) {
-    if (!name) { printf("사용법: cat <name>\n"); return; }
-    int id = find_entry_by_name(name, current_dir);
+    if (!name) { printf("사용법: cat <경로>\n"); return; }
+    int id = find_path(name);
     if (id == -1 || entries[id].is_folder) {
         printf("파일을 찾을 수 없음: %s\n", name);
         return;
@@ -142,10 +144,10 @@ static void cmd_cat(const char *name) {
     free(buf);
 }
 
-// stat <name> : 파일/폴더의 메타데이터 상세 정보 출력
+// stat <경로> : 파일/폴더의 메타데이터와 블록 체인 출력
 static void cmd_stat(const char *name) {
-    if (!name) { printf("사용법: stat <name>\n"); return; }
-    int id = find_entry_by_name(name, current_dir);
+    if (!name) { printf("사용법: stat <경로>\n"); return; }
+    int id = find_path(name);
     if (id == -1) {
         printf("찾을 수 없음: %s\n", name);
         return;
@@ -157,11 +159,17 @@ static void cmd_stat(const char *name) {
     printf("부모 id   : %d\n", e->parent_id);
     if (e->is_folder) {
         int ids[MAX_ENTRIES];
-        printf("자식 개수 : %d\n", list_children(id, ids));
+        printf("자식 개수 : %d\n", list_children(id, ids, MAX_ENTRIES));
     } else {
         printf("크기      : %ld bytes\n", e->file_size);
         printf("블록 개수 : %d\n", e->num_blocks);
         printf("시작 블록 : %d\n", e->start_block);
+        printf("블록 체인 :");
+        int shown = 0;
+        for (int b = e->start_block; b >= 0 && shown < 32; b = block_map[b], shown++)
+            printf(" %d", b);
+        if (shown == 32 && e->num_blocks > 32) printf(" ... (%d개)", e->num_blocks);
+        printf("\n");
     }
 }
 
@@ -196,23 +204,54 @@ static void cmd_rmdir(const char *name) {
         printf("rmdir: 디렉터리가 비어있지 않음: %s\n", name);
 }
 
-// mv <name> <dest> : dest가 폴더면 그 안으로 이동, 아니면 이름 변경 (리눅스 mv와 동일)
-static void cmd_mv(const char *name, const char *dest) {
-    if (!name || !dest) { printf("사용법: mv <name> <dest>\n"); return; }
-    int id = find_entry_by_name(name, current_dir);
-    if (id == -1) {
-        printf("찾을 수 없음: %s\n", name);
+// mv <경로> <목적지> (리눅스 mv와 동일, 경로는 절대/상대/./.. 모두 가능)
+//  - 목적지가 있는 폴더      → 그 안으로 이동 (이름 유지)
+//  - 목적지가 있는 파일      → 덮어쓰지 않고 실패
+//  - 목적지가 없음           → "상위경로/새이름"으로 보고 이동 + 이름 변경
+//  - 목적지가 없고 '/'로 끝남 → 폴더로 옮기려는 의도이므로 이름 변경하지 않고 실패
+static void cmd_mv(const char *src, const char *dest) {
+    if (!src || !dest) { printf("사용법: mv <경로> <목적지>\n"); return; }
+    int id = find_path(src);
+    if (id == -1) { printf("찾을 수 없음: %s\n", src); return; }
+    if (id == ROOT_ID) { printf("루트는 이동할 수 없음\n"); return; }
+
+    int dest_id = find_path(dest);
+    if (dest_id != -1) {
+        if (!entries[dest_id].is_folder) { printf("이미 존재함: %s\n", dest); return; }
+        if (dest_id == entries[id].parent_id) return; // 이미 그 폴더 안에 있음: 변화 없음
+        if (move_entry(id, dest_id) == -1)
+            printf("이동 실패: %s (같은 이름이 있거나 자기 하위 폴더로 이동)\n", src);
         return;
     }
 
-    int dest_id = find_entry_by_name(dest, current_dir);
-    if (dest_id != -1 && entries[dest_id].is_folder) {
-        if (move_entry(id, dest_id) == -1)
-            printf("이동 실패: %s\n", name);
-    } else {
-        if (rename_entry(id, dest) == -1)
-            printf("이름 변경 실패: %s\n", dest);
+    size_t len = strlen(dest);
+    if (dest[len - 1] == '/') { printf("폴더 없음: %s\n", dest); return; }
+
+    // 목적지를 상위 경로와 새 이름으로 분리
+    char buf[512];
+    strncpy(buf, dest, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    char *slash = strrchr(buf, '/');
+    const char *new_name;
+    int parent_id;
+    if (!slash) {                 // "b.txt"       → 현재 폴더
+        parent_id = current_dir;
+        new_name = buf;
+    } else if (slash == buf) {    // "/b.txt"      → 루트
+        parent_id = ROOT_ID;
+        new_name = slash + 1;
+    } else {                      // "dir/b.txt"   → dir
+        *slash = '\0';
+        parent_id = find_path(buf);
+        new_name = slash + 1;
     }
+    if (parent_id == -1 || !entries[parent_id].is_folder) {
+        printf("경로 없음: %s\n", dest);
+        return;
+    }
+
+    if (move_rename_entry(id, parent_id, new_name) == -1)
+        printf("이동 실패: %s (사용할 수 없는 이름이거나 같은 이름이 있음)\n", dest);
 }
 
 // pwd : 현재 폴더의 전체 경로 출력
@@ -244,7 +283,7 @@ static void print_bar(long used, long total) {
 static void cmd_df(void) {
     int used_blocks = 0;
     for (int i = 0; i < TOTAL_BLOCKS; i++)
-        if (block_map[i] != -2) used_blocks++;
+        if (block_map[i] != FAT_FREE) used_blocks++;
 
     int used_entries = 0;
     for (int i = 0; i < MAX_ENTRIES; i++)
@@ -256,34 +295,88 @@ static void cmd_df(void) {
     printf("\n╔══════════════════════════════════════╗\n");
     printf("║            디스크 사용량             ║\n");
     printf("╠══════════════════════════════════════╣\n");
-    printf("║  블록   : %3d / %-3d                  ║\n", used_blocks, TOTAL_BLOCKS);
+    printf("║  블록   : %4d / %-4d                ║\n", used_blocks, TOTAL_BLOCKS);
     print_bar(used_blocks, TOTAL_BLOCKS);
     printf("║                                      ║\n");
     printf("║  엔트리 : %3d / %-3d                  ║\n", used_entries, MAX_ENTRIES);
     print_bar(used_entries, MAX_ENTRIES);
     printf("║                                      ║\n");
-    printf("║  용량   : %6ld / %6ld bytes      ║\n", used_bytes, total_bytes);
+    printf("║  용량   : %7ld / %7ld bytes    ║\n", used_bytes, total_bytes);
     printf("╚══════════════════════════════════════╝\n\n");
+}
+
+
+// PC의 파일을 UTF-8 경로로 열기 (한글 경로 지원을 위해 _wfopen 사용)
+static FILE *open_pc_file(const char *utf8_path) {
+    wchar_t wpath[MAX_PATH];
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8_path, -1, wpath, MAX_PATH) == 0) return NULL;
+    return _wfopen(wpath, L"rb");
+}
+
+// import <PC경로> <이름> : PC 파일을 바이트 그대로 읽어 현재 폴더에 저장
+static void cmd_import(const char *pc_path, const char *name) {
+    if (!pc_path || !name) { printf("사용법: import <PC경로> <이름>  (공백 경로는 \"...\")\n"); return; }
+    if (find_entry_by_name(name, current_dir) != -1) { printf("이미 존재함: %s\n", name); return; }
+
+    FILE *fp = open_pc_file(pc_path);
+    if (!fp) { printf("PC 파일을 열 수 없음: %s\n", pc_path); return; }
+    fseek(fp, 0, SEEK_END);
+    long size = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+
+    char *buf = malloc(size > 0 ? size : 1);
+    if (!buf) { fclose(fp); printf("메모리 부족\n"); return; }
+    long got = (long)fread(buf, 1, size, fp);
+    fclose(fp);
+
+    int id = create_file(name, current_dir, buf, got);
+    free(buf);
+    if (id == -1) { printf("import 실패 (공간 부족 또는 이름 오류): %s\n", name); return; }
+    printf("%ld bytes, %d blocks\n", got, entries[id].num_blocks);
+}
+
+// view <경로> : PNG는 창에 확대 표시 (구현은 game.c의 run_view)
+static void cmd_view(const char *path) {
+    if (!path) { printf("사용법: view <경로>\n"); return; }
+    int id = find_path(path);
+    if (id == -1 || entries[id].is_folder) { printf("load failed\n"); return; }
+    run_view(entries[id].name, entries[id].parent_id);
+}
+
+// 시드 문자열 → 숫자. 비어 있으면 새 시드(time)
+static unsigned int parse_seed(const char *s) {
+    if (!s || !s[0]) return (unsigned int)time(NULL);
+    return (unsigned int)strtoul(s, NULL, 10);
+}
+
+// game [시드] : 게임 실행. 창을 닫으면 셸로 복귀
+static void cmd_game(const char *seed_str) {
+    unsigned int seed = parse_seed(seed_str);
+    printf("게임 시작 (시드 %u) — 창을 닫거나 ESC로 돌아옵니다\n", seed);
+    run_game(seed);
 }
 
 // help : 사용 가능한 전체 명령어 안내
 static void cmd_help(void) {
     printf("사용 가능한 명령어:\n");
-    printf("  ls [-l]               현재 폴더 목록 출력 (-l: 종류/크기 포함)\n");
-    printf("  cd <path>              폴더 이동 (예: cd .., cd a/b, cd /a/b)\n");
-    printf("  pwd                    현재 경로 출력\n");
-    printf("  mkdir <name>           폴더 생성\n");
-    printf("  touch <name>           빈 파일 생성\n");
-    printf("  write <name> <내용>    파일 내용 덮어쓰기 (없으면 생성)\n");
-    printf("  append <name> <내용>   파일 내용 뒤에 이어쓰기 (없으면 생성)\n");
-    printf("  cat <name>             파일 내용 출력\n");
-    printf("  stat <name>            파일/폴더 상세 정보 출력\n");
-    printf("  rm <name>              파일 삭제\n");
-    printf("  rmdir <name>           빈 폴더 삭제\n");
-    printf("  mv <name> <dest>       폴더로 이동 또는 이름 변경\n");
-    printf("  df                     디스크 사용량 확인\n");
-    printf("  help                   이 도움말 출력\n");
-    printf("  exit / quit            프로그램 종료\n");
+    printf("  ls [-l]                 현재 폴더 목록 출력 (-l: 종류/크기 포함)\n");
+    printf("  cd <path>               폴더 이동 (예: cd .., cd a/b, cd /a/b)\n");
+    printf("  pwd                     현재 경로 출력\n");
+    printf("  mkdir <name>            폴더 생성\n");
+    printf("  touch <name>            빈 파일 생성\n");
+    printf("  write <name> <내용>     파일 내용 덮어쓰기 (없으면 생성)\n");
+    printf("  append <name> <내용>    파일 내용 뒤에 이어쓰기 (없으면 생성)\n");
+    printf("  cat <경로>              파일 내용 출력\n");
+    printf("  stat <경로>             파일/폴더 상세 정보와 블록 체인 출력\n");
+    printf("  rm <name>               파일 삭제\n");
+    printf("  rmdir <name>            빈 폴더 삭제\n");
+    printf("  mv <경로> <목적지>      이동/이름 변경 (dir/ 처럼 끝에 /면 폴더로만)\n");
+    printf("  df                      디스크 사용량 확인\n");
+    printf("  import <PC경로> <이름>  PC 파일을 현재 폴더로 복사\n");
+    printf("  view <경로>             PNG 확대 / .vox 3D 회전 표시\n");
+    printf("  game [시드]             게임 실행 (시드 생략 시 새 시드)\n");
+    printf("  help                    이 도움말 출력\n");
+    printf("  exit / quit             시작 메뉴로 돌아가기\n");
 }
 
 // 콘솔이 ANSI 색상 코드를 해석하도록 활성화 (실패해도 무시)
@@ -294,29 +387,49 @@ static void enable_vt_mode(void) {
         SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 }
 
-int main(void) {
-    SetConsoleOutputCP(CP_UTF8); // 콘솔 출력을 UTF-8로 맞춰 한글 깨짐 방지
-    SetConsoleCP(CP_UTF8);       // 콘솔 입력도 UTF-8로 맞춤 (한글 파일명 입력용)
-    enable_vt_mode();
-    init_disk();
+// 한 줄 입력 (개행 제거, 너무 긴 줄은 나머지 버림). EOF면 0
+static int read_line(char *line, size_t cap) {
+    if (!fgets(line, (int)cap, stdin)) return 0;
+    size_t len = strlen(line);
+    if (len > 0 && line[len - 1] != '\n') {
+        int c;
+        while ((c = getchar()) != '\n' && c != EOF) {}
+    }
+    line[strcspn(line, "\r\n")] = '\0';
+    return 1;
+}
 
+// 따옴표("...")를 지원하는 인자 자르기. *p 위치부터 다음 인자를 돌려주고 *p를 옮김
+static char *next_arg(char **p) {
+    char *s = *p;
+    while (*s == ' ') s++;
+    if (*s == '\0') { *p = s; return NULL; }
+    char *start;
+    if (*s == '"') {
+        start = ++s;
+        while (*s && *s != '"') s++;
+    } else {
+        start = s;
+        while (*s && *s != ' ') s++;
+    }
+    if (*s) *s++ = '\0';
+    *p = s;
+    return start;
+}
+
+// 파일시스템 셸. exit / quit 으로 시작 메뉴 복귀
+static void run_shell(void) {
     char line[4096];
     char path[512];
+    printf("파일시스템 셸 — help로 명령어 확인, exit로 메뉴 복귀\n");
     while (1) {
         get_path(current_dir, path);
         printf("%s > ", path);
-        if (!fgets(line, sizeof(line), stdin)) break;
-
-        size_t len = strlen(line);
-        if (len > 0 && line[len - 1] != '\n') {
-            // 한 줄이 버퍼보다 길면 잘려나간 나머지를 마저 비워서 다음 줄로 새지 않게 함
-            int c;
-            while ((c = getchar()) != '\n' && c != EOF) {}
-        }
-        line[strcspn(line, "\n")] = '\0';
+        if (!read_line(line, sizeof(line))) break;
         if (line[0] == '\0') continue;
 
         char *cmd = strtok(line, " ");
+        if (!cmd) continue;
 
         if (strcmp(cmd, "ls") == 0) {
             char *opt = strtok(NULL, " ");
@@ -351,6 +464,15 @@ int main(void) {
             cmd_pwd();
         } else if (strcmp(cmd, "df") == 0) {
             cmd_df();
+        } else if (strcmp(cmd, "import") == 0) {
+            char *rest = strtok(NULL, "");
+            char *pc = rest ? next_arg(&rest) : NULL;
+            char *name = pc ? next_arg(&rest) : NULL;
+            cmd_import(pc, name);
+        } else if (strcmp(cmd, "view") == 0) {
+            cmd_view(strtok(NULL, " "));
+        } else if (strcmp(cmd, "game") == 0) {
+            cmd_game(strtok(NULL, " "));
         } else if (strcmp(cmd, "help") == 0) {
             cmd_help();
         } else if (strcmp(cmd, "exit") == 0 || strcmp(cmd, "quit") == 0) {
@@ -359,5 +481,41 @@ int main(void) {
             printf("알 수 없는 명령어: %s\n", cmd);
         }
     }
+}
+
+int main(void) {
+    SetConsoleOutputCP(CP_UTF8); // 콘솔 출력을 UTF-8로 맞춰 한글 깨짐 방지
+    SetConsoleCP(CP_UTF8);       // 콘솔 입력도 UTF-8로 맞춤 (한글 파일명 입력용)
+    enable_vt_mode();
+
+    if (load_disk() < 0) {
+        printf("disk.img가 없거나 규격이 달라 새로 만듭니다 (%d블록 × %dB)\n", TOTAL_BLOCKS, BLOCK_SIZE);
+        init_disk();
+    }
+    load_game_config();
+
+    char line[256];
+    while (1) {
+        printf("\n===== 초원 건너기 =====\n");
+        printf("  1. 파일시스템\n");
+        printf("  2. 게임\n");
+        printf("  0. 종료\n");
+        printf("선택 > ");
+        if (!read_line(line, sizeof(line))) break;
+
+        if (strcmp(line, "1") == 0) {
+            run_shell();
+        } else if (strcmp(line, "2") == 0) {
+            printf("시드 입력 (엔터 = 새 시드) > ");
+            if (!read_line(line, sizeof(line))) break;
+            cmd_game(line);
+        } else if (strcmp(line, "0") == 0) {
+            break;
+        } else if (line[0]) {
+            printf("1, 2, 0 중에서 선택하세요\n");
+        }
+    }
+    save_disk();
+    printf("디스크를 저장하고 종료합니다.\n");
     return 0;
 }

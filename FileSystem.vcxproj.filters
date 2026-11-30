@@ -18,6 +18,12 @@
     <ClInclude Include="fs.h">
       <Filter>헤더 파일</Filter>
     </ClInclude>
+    <ClInclude Include="game.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
+    <ClInclude Include="world.h">
+      <Filter>헤더 파일</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="fs_core.c">
@@ -27,6 +33,21 @@
       <Filter>소스 파일</Filter>
     </ClCompile>
     <ClCompile Include="main.c">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="world.c">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="config.c">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="ranking.c">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="game.c">
+      <Filter>소스 파일</Filter>
+    </ClCompile>
+    <ClCompile Include="test_world.c">
       <Filter>소스 파일</Filter>
     </ClCompile>
   </ItemGroup>

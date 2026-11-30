@@ -1,13 +1,28 @@
+# Visual Studio 로컬 상태 / 빌드 산출물
 .vs/
 x64/
+Win32/
+Debug/
+Release/
 FileSystem/x64/
 *.obj
 *.pdb
 *.ilk
+*.idb
+*.exp
 *.log
 *.tlog
 *.recipe
+*.lastbuildstate
+*.exe
+!raylib/**/*.dll
 FileSystem.vcxproj.user
 
 # 실행 시 생성/재생성되는 가상 디스크 이미지
+# (main.c의 init_disk가 새로 만들고, assets/는 tools/install_models.py로 다시 넣을 수 있음)
 disk.img
+*.img
+
+# Python 캐시
+__pycache__/
+*.pyc

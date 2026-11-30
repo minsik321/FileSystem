@@ -1,0 +1,5 @@
+*.vox binary
+*.png binary
+*.dll binary
+*.lib binary
+*.img binary

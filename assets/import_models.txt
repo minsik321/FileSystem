@@ -1,0 +1,24 @@
+cd /game/model
+import assets/model/player.vox player.vox
+import assets/model/sheep.vox sheep.vox
+import assets/model/cow.vox cow.vox
+import assets/model/yak.vox yak.vox
+import assets/model/camel.vox camel.vox
+import assets/model/horse.vox horse.vox
+import assets/model/ger.vox ger.vox
+import assets/model/ovoo.vox ovoo.vox
+import assets/model/cloud.vox cloud.vox
+import assets/model/flower.vox flower.vox
+import assets/model/grass.vox grass.vox
+import assets/model/herder.vox herder.vox
+import assets/model/sheep_black.vox sheep_black.vox
+import assets/model/sheep_tan.vox sheep_tan.vox
+import assets/model/cow_black.vox cow_black.vox
+import assets/model/yak_black.vox yak_black.vox
+import assets/model/yak_dark.vox yak_dark.vox
+cd /game/img
+import assets/img/grass_a.png grass_a.png
+import assets/img/grass_b.png grass_b.png
+import assets/img/dirt.png dirt.png
+ls -l
+df
