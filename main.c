@@ -544,7 +544,7 @@ int main(void) {
 
     char line[256];
     while (1) {
-        printf("\n===== 초원 건너기 =====\n");
+        printf("\n===== 원하시는 메뉴를 선택하세요. =====\n");
         printf("  1. 파일시스템\n");
         printf("  2. 게임\n");
         printf("  0. 종료\n");
